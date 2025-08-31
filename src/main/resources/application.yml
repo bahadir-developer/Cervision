@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: Cervision
+
+  config:
+    import:
+      - classpath:application-db.yml
+      - classpath:application-mail.yml
+      - classpath:application-dev.yml
+      - classpath:application-prod.yml
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html

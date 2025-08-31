@@ -1,0 +1,122 @@
+version: '3.8'
+
+# Docker Hub Configuration
+# Username: rasul22
+# Password: [Protected - Use environment variable or secrets]
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: cervision-db-prod
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: cervision
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: cervisionC2025
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./db-backups:/backups
+    networks:
+      - cervision-network
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U postgres -d cervision" ]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  app:
+    image: rasul22/cervision:latest
+    container_name: cervision-app-prod
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - cervision-network
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - JAVA_TOOL_OPTIONS=-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/cervision
+      - SPRING_DATASOURCE_USERNAME=postgres
+      - SPRING_DATASOURCE_PASSWORD=cervisionC2025
+    restart: unless-stopped
+    healthcheck:
+      test: [ "CMD", "wget", "-q", "-t1", "-O-", "http://127.0.0.1:8080/actuator/health" ]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: cervision-nginx-prod
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - ./logs/nginx:/var/log/nginx
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - cervision-network
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost/actuator/health" ]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Monitoring (Optional)
+  watchtower:
+    image: containrrr/watchtower
+    container_name: cervision-watchtower
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      - WATCHTOWER_CLEANUP=true
+      - WATCHTOWER_POLL_INTERVAL=300
+      - WATCHTOWER_INCLUDE_STOPPED=true
+    command: cervision-app-prod
+    networks:
+      - cervision-network
+
+volumes:
+  postgres_data:
+    driver: local
+  nginx_logs:
+    driver: local
+
+networks:
+  cervision-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

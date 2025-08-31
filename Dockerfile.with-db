@@ -1,0 +1,32 @@
+# Build stage
+FROM eclipse-temurin:21-jre-alpine as app
+
+RUN addgroup -S app && adduser -S app -G app
+WORKDIR /app
+COPY build/libs/app.jar /app/app.jar
+
+# Final stage with PostgreSQL
+FROM postgres:14-alpine
+
+# Install Java runtime and dos2unix
+RUN apk add --no-cache openjdk21-jre dos2unix
+
+# Copy app from previous stage
+COPY --from=app /app/app.jar /app/app.jar
+
+# PostgreSQL environment
+ENV POSTGRES_DB=cervision \
+    POSTGRES_USER=postgres \
+    POSTGRES_PASSWORD=cervisionC2025
+
+# Java environment
+ENV JAVA_TOOL_OPTIONS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError" \
+    SPRING_PROFILES_ACTIVE=prod
+
+# Custom startup script
+COPY start-services.sh /start-services.sh
+RUN dos2unix /start-services.sh && chmod +x /start-services.sh
+
+EXPOSE 5432 8080
+
+CMD ["/start-services.sh"]

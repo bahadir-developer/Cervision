@@ -1,0 +1,106 @@
+version: '3.8'
+
+# Docker Hub Configuration
+# Username: rasul22
+# Password: [Protected - Use environment variable or secrets]
+
+services:
+  db:
+    image: postgres:15-alpine
+    container_name: cervision-db-dev
+    environment:
+      POSTGRES_DB: cervision
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: cervisionC2025
+    volumes:
+      - postgres_data_dev:/var/lib/postgresql/data
+      - ./db-init:/docker-entrypoint-initdb.d
+    ports:
+      - "5432:5432"  # Exposed for development tools
+    networks:
+      - cervision-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d cervision"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+
+  app:
+    # Option 1: Use pre-built image from Docker Hub
+    image: rasul22/cervision:v2
+    # Option 2: Build locally (uncomment to use)
+    # build: .
+    container_name: cervision-app-dev
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8080:8080"  # Direct access for development
+    networks:
+      - cervision-network
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - JAVA_TOOL_OPTIONS=-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+ExitOnOutOfMemoryError
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/cervision
+      - SPRING_DATASOURCE_USERNAME=postgres
+      - SPRING_DATASOURCE_PASSWORD=cervisionC2025
+      # Development specific settings
+      - SPRING_JPA_SHOW_SQL=true
+      - SPRING_JPA_PROPERTIES_HIBERNATE_FORMAT_SQL=true
+      - LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_WEB=DEBUG
+      - LOGGING_LEVEL_ORG_HIBERNATE_SQL=DEBUG
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-t1", "-O-", "http://127.0.0.1:8080/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 5
+    volumes:
+      # Mount logs for development
+      - ./logs/app:/app/logs
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: cervision-nginx-dev
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx-dev.conf:/etc/nginx/nginx.conf:ro
+      - ./logs/nginx:/var/log/nginx
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      - cervision-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/actuator/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # Development tools
+  adminer:
+    image: adminer:4.8.1
+    container_name: cervision-adminer
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    networks:
+      - cervision-network
+    environment:
+      - ADMINER_DEFAULT_SERVER=db
+      - ADMINER_DESIGN=pepa-linha
+
+volumes:
+  postgres_data_dev:
+    driver: local
+
+networks:
+  cervision-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.21.0.0/16
